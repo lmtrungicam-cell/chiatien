@@ -1,0 +1,6 @@
+{
+  "name": "Chia Tiền Phòng Trọ",
+  "description": "Phần mềm quản lý, ghi nhận và chia đều chi tiêu sinh hoạt cho các thành viên trong phòng trọ.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

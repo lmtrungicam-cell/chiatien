@@ -1,0 +1,81 @@
+{
+  "entities": {
+    "Member": {
+      "title": "Roommate Member",
+      "description": "A roommate in the dorm group",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier of the member"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the roommate"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When this member was added to the room"
+        }
+      },
+      "required": ["id", "name", "createdAt"]
+    },
+    "Expense": {
+      "title": "Expense Entry",
+      "description": "An expense spent by a roommate to be shared",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier of the expense"
+        },
+        "description": {
+          "type": "string",
+          "description": "What was purchased or spent on"
+        },
+        "amount": {
+          "type": "number",
+          "description": "Total cost of the expense in VND"
+        },
+        "paidById": {
+          "type": "string",
+          "description": "ID of the member who paid"
+        },
+        "paidByName": {
+          "type": "string",
+          "description": "Cached display name of the member who paid"
+        },
+        "date": {
+          "type": "string",
+          "format": "date",
+          "description": "Date when the expense was incurred"
+        },
+        "splitWithIds": {
+          "type": "array",
+          "description": "IDs of members this expense is split among"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When this expense was logged"
+        }
+      },
+      "required": ["id", "description", "amount", "paidById", "paidByName", "date", "splitWithIds", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/members/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/Member"
+      },
+      "description": "Collection of roommates/members in the room"
+    },
+    "/expenses/{expenseId}": {
+      "schema": {
+        "$ref": "#/entities/Expense"
+      },
+      "description": "Collection of logged room expenses"
+    }
+  }
+}
