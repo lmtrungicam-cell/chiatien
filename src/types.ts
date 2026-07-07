@@ -22,6 +22,8 @@ export interface Expense {
   date: string; // YYYY-MM-DD
   splitWithIds: string[]; // List of member IDs to split with
   createdAt: string;
+  isSettled?: boolean; // Flag if expense was settled
+  settledAt?: string; // Date-time of settlement
 }
 
 export interface MemberBalance {

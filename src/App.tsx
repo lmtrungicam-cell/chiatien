@@ -86,6 +86,7 @@ export default function App() {
   // Filter inside history
   const [historySearch, setHistorySearch] = useState('');
   const [historyPayerFilter, setHistoryPayerFilter] = useState('all');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<'all' | 'active' | 'settled'>('all');
 
   // Utility feedback
   const [copyFeedback, setCopyFeedback] = useState(false);
@@ -101,6 +102,10 @@ export default function App() {
   const [editingGroupName, setEditingGroupName] = useState('');
   const [submittingGroupName, setSubmittingGroupName] = useState(false);
   const [groupNameError, setGroupNameError] = useState<string | null>(null);
+
+  // Reset / Settlement Confirmation States
+  const [showResetConfirmation, setShowResetConfirmation] = useState(false);
+  const [submittingReset, setSubmittingReset] = useState(false);
 
   // Parse URL query parameter for group auto-join view
   useEffect(() => {
@@ -197,10 +202,14 @@ export default function App() {
     }
   }, [members, expensePayerId, expenseSplitWith]);
 
+  // Filter active and settled expenses
+  const activeExpenses = expenses.filter(e => !e.isSettled);
+  const settledExpenses = expenses.filter(e => e.isSettled);
+
   // Calculations derived from state
-  const balances = calculateBalances(members, expenses);
+  const balances = calculateBalances(members, activeExpenses);
   const transfers = calculateTransfers(balances);
-  const totalRoomExpense = expenses.reduce((sum, e) => sum + e.amount, 0);
+  const totalRoomExpense = activeExpenses.reduce((sum, e) => sum + e.amount, 0);
   const averageExpense = members.length > 0 ? Math.round(totalRoomExpense / members.length) : 0;
 
   // Actions: Create a New Group
@@ -583,6 +592,32 @@ export default function App() {
     }
   };
 
+  // Actions: Reset / Settle all active expenses
+  const handleResetAllExpenses = async () => {
+    if (activeExpenses.length === 0) {
+      setShowResetConfirmation(false);
+      return;
+    }
+    setSubmittingReset(true);
+    try {
+      const batch = writeBatch(db);
+      const settledAtStr = new Date().toISOString();
+      activeExpenses.forEach((e) => {
+        batch.update(doc(db, 'expenses', e.id), {
+          isSettled: true,
+          settledAt: settledAtStr
+        });
+      });
+      await batch.commit();
+      setShowResetConfirmation(false);
+    } catch (err) {
+      console.error("Error settling room expenses:", err);
+      alert("Lỗi khi tất toán chi tiêu. Vui lòng thử lại.");
+    } finally {
+      setSubmittingReset(false);
+    }
+  };
+
   // Toggle single member in split list
   const toggleSplitMember = (memberId: string) => {
     if (expenseSplitWith.includes(memberId)) {
@@ -645,6 +680,58 @@ export default function App() {
                   className="px-4 py-2 text-white bg-red-600 hover:bg-red-500 rounded-xl text-xs font-semibold transition-all cursor-pointer shadow-sm shadow-red-100"
                 >
                   Xác nhận rời phòng
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Settle & Reset Confirmation Modal */}
+      <AnimatePresence>
+        {showResetConfirmation && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl border border-slate-100"
+            >
+              <div className="flex items-start gap-3">
+                <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+                  <RefreshCw className="w-6 h-6 animate-spin" style={{ animationDuration: '3s' }} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-base">Xác nhận tất toán & lưu trữ?</h3>
+                  <p className="text-slate-500 text-xs mt-1.5 leading-relaxed">
+                    Hành động này sẽ đánh dấu <strong className="text-emerald-600">đã tất toán cho toàn bộ {activeExpenses.length} khoản chi tiêu hiện tại</strong> trong phòng để đưa số dư của mọi người về 0.
+                  </p>
+                  <p className="text-slate-500 text-xs mt-1 leading-relaxed">
+                    Lịch sử các khoản chi tiêu này vẫn được lưu lại để xem lại bất cứ lúc nào, và danh sách thành viên phòng vẫn giữ nguyên.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2.5 mt-6 pt-4 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={submittingReset}
+                  onClick={() => setShowResetConfirmation(false)}
+                  className="px-4 py-2 text-slate-500 hover:text-slate-700 bg-slate-50 hover:bg-slate-100 rounded-xl text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingReset}
+                  onClick={handleResetAllExpenses}
+                  className="px-4 py-2 text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl text-xs font-semibold transition-all cursor-pointer shadow-sm shadow-emerald-100 flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {submittingReset ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>Xác nhận Reset</span>
                 </button>
               </div>
             </motion.div>
@@ -1199,6 +1286,33 @@ export default function App() {
                             )}
                           </div>
 
+                          {/* RESET/SETTLE ACTIONS BUTTON */}
+                          {activeExpenses.length > 0 && (
+                            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
+                              <div className="flex items-start gap-3">
+                                <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl shrink-0">
+                                  <CheckSquare className="w-5 h-5" />
+                                </div>
+                                <div>
+                                  <h4 className="text-sm font-bold text-slate-900">Xác nhận chuyển tiền xong?</h4>
+                                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                                    Khi mọi người trong phòng đã hoàn thành việc chuyển tiền theo gợi ý phía trên, bạn có thể tất toán các khoản này để bắt đầu chu kỳ tính toán mới với số dư ban đầu bằng 0. Lịch sử chi tiêu cũ vẫn được giữ lại để tra cứu.
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex justify-end pt-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setShowResetConfirmation(true)}
+                                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-3.5 rounded-xl text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-sm shadow-emerald-100"
+                                >
+                                  <RefreshCw className="w-3.5 h-3.5" />
+                                  <span>Tất toán & Lưu trữ lịch sử</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
                         </div>
                       )}
                     </motion.div>
@@ -1400,7 +1514,7 @@ export default function App() {
                         <div className="space-y-4">
                           
                           {/* Filter Panel */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/60">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/60">
                             <div>
                               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Tìm kiếm nội dung</label>
                               <input
@@ -1424,6 +1538,18 @@ export default function App() {
                                 ))}
                               </select>
                             </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Trạng thái tất toán</label>
+                              <select
+                                value={historyStatusFilter}
+                                onChange={(e) => setHistoryStatusFilter(e.target.value as any)}
+                                className="w-full bg-white border border-slate-200 focus:border-emerald-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 transition-all font-medium"
+                              >
+                                <option value="all">Tất cả chi tiêu</option>
+                                <option value="active">Chưa tất toán (Hiện tại)</option>
+                                <option value="settled">Đã tất toán (Lịch sử)</option>
+                              </select>
+                            </div>
                           </div>
 
                           {/* History List */}
@@ -1432,14 +1558,26 @@ export default function App() {
                               .filter(e => {
                                 const matchSearch = e.description.toLowerCase().includes(historySearch.toLowerCase());
                                 const matchPayer = historyPayerFilter === 'all' || e.paidById === historyPayerFilter;
-                                return matchSearch && matchPayer;
+                                
+                                const isSettleFlag = !!e.isSettled;
+                                const matchStatus = historyStatusFilter === 'all' 
+                                  ? true 
+                                  : historyStatusFilter === 'settled' 
+                                    ? isSettleFlag 
+                                    : !isSettleFlag;
+                                    
+                                return matchSearch && matchPayer && matchStatus;
                               })
                               .map(e => {
                                 const isConfirmingDelete = deleteConfirmation === e.id;
                                 return (
                                   <div 
                                     key={e.id} 
-                                    className="bg-white border border-slate-100 hover:border-slate-200 p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs transition-all"
+                                    className={`p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs transition-all ${
+                                      e.isSettled 
+                                        ? 'bg-slate-50/70 border border-slate-200/50 opacity-80' 
+                                        : 'bg-white border border-slate-100 hover:border-slate-200'
+                                    }`}
                                   >
                                     <div className="space-y-1 flex-grow">
                                       <div className="flex items-center gap-2 flex-wrap">
@@ -1447,18 +1585,37 @@ export default function App() {
                                         <span className="text-[10px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded font-medium font-mono shrink-0">
                                           {e.date}
                                         </span>
+                                        {e.isSettled ? (
+                                          <span className="text-[9px] bg-slate-200 text-slate-600 border border-slate-300 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shrink-0">
+                                            Đã tất toán
+                                          </span>
+                                        ) : (
+                                          <span className="text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-100 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shrink-0">
+                                            Chưa tất toán
+                                          </span>
+                                        )}
                                       </div>
                                       
-                                      <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
-                                        <span className="font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                                          {e.paidByName} trả
-                                        </span>
-                                        <span>•</span>
-                                        <span className="text-[11px]">
-                                          Chia cho: <strong className="text-slate-600">{e.splitWithIds.length} người</strong> ({
-                                            e.splitWithIds.length === members.length ? "cả phòng" : "một số người"
-                                          })
-                                        </span>
+                                      <div className="flex flex-col gap-1.5">
+                                        <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
+                                          <span className="font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                                            {e.paidByName} trả
+                                          </span>
+                                          <span>•</span>
+                                          <span className="text-[11px]">
+                                            Chia cho: <strong className="text-slate-600">{e.splitWithIds.length} người</strong> ({
+                                              e.splitWithIds.length === members.length ? "cả phòng" : "một số người"
+                                            })
+                                          </span>
+                                        </div>
+                                        {/* Chi tiết người được chia */}
+                                        <div className="text-[11px] text-slate-400 leading-relaxed">
+                                          <span className="font-semibold text-slate-500">Thành viên chia:</span>{" "}
+                                          {e.splitWithIds
+                                            .map(id => members.find(m => m.id === id)?.name)
+                                            .filter(Boolean)
+                                            .join(', ') || 'Chưa xác định'}
+                                        </div>
                                       </div>
                                     </div>
 
