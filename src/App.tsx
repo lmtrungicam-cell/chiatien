@@ -82,6 +82,7 @@ export default function App() {
   const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [expensePayerId, setExpensePayerId] = useState('');
   const [expenseSplitWith, setExpenseSplitWith] = useState<string[]>([]);
+  const [expenseSplitWeights, setExpenseSplitWeights] = useState<Record<string, number>>({});
   
   // Filter inside history
   const [historySearch, setHistorySearch] = useState('');
@@ -199,6 +200,11 @@ export default function App() {
     // Default split with everyone
     if (members.length > 0 && expenseSplitWith.length === 0) {
       setExpenseSplitWith(members.map(m => m.id));
+      const initialWeights: Record<string, number> = {};
+      members.forEach(m => {
+        initialWeights[m.id] = 1.0;
+      });
+      setExpenseSplitWeights(initialWeights);
     }
   }, [members, expensePayerId, expenseSplitWith]);
 
@@ -514,6 +520,10 @@ export default function App() {
         paidByName: payerName,
         date: expenseDate,
         splitWithIds: [...expenseSplitWith],
+        splitWeights: expenseSplitWith.reduce((acc, id) => {
+          acc[id] = expenseSplitWeights[id] !== undefined ? expenseSplitWeights[id] : 1.0;
+          return acc;
+        }, {} as Record<string, number>),
         createdAt: new Date().toISOString()
       };
 
@@ -624,6 +634,10 @@ export default function App() {
       setExpenseSplitWith(prev => prev.filter(id => id !== memberId));
     } else {
       setExpenseSplitWith(prev => [...prev, memberId]);
+      setExpenseSplitWeights(prev => ({
+        ...prev,
+        [memberId]: 1.0
+      }));
     }
   };
 
@@ -633,6 +647,11 @@ export default function App() {
       setExpenseSplitWith([]);
     } else {
       setExpenseSplitWith(members.map(m => m.id));
+      const defaultWeights: Record<string, number> = {};
+      members.forEach(m => {
+        defaultWeights[m.id] = 1.0;
+      });
+      setExpenseSplitWeights(defaultWeights);
     }
   };
 
@@ -1426,7 +1445,7 @@ export default function App() {
                           <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/60 space-y-3">
                             <div className="flex justify-between items-center">
                               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                                Chia đều tiền cho ai? ({expenseSplitWith.length} người)
+                                Chia tiền cho ai & Tỷ lệ suất ăn ({expenseSplitWith.length} người)
                               </label>
                               <button
                                 type="button"
@@ -1438,26 +1457,64 @@ export default function App() {
                             </div>
 
                             <p className="text-[11px] text-slate-400">
-                              Mặc định sẽ chia đều cho tất cả mọi người. Nếu ai đó đi vắng không sử dụng đồ này, bạn có thể bỏ tích họ ra.
+                              Chọn thành viên tham gia bữa ăn. Đối với người chỉ ăn 1 buổi (hoặc nửa ngày), bạn có thể chuyển sang chế độ <strong>0.5 Suất</strong> để chia đúng một nửa tiền.
                             </p>
 
-                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1.5">
+                            <div className="space-y-2 pt-1.5">
                               {members.map(member => {
                                 const isSelected = expenseSplitWith.includes(member.id);
+                                const currentWeight = expenseSplitWeights[member.id] !== undefined ? expenseSplitWeights[member.id] : 1.0;
                                 return (
-                                  <button
+                                  <div
                                     key={member.id}
-                                    type="button"
-                                    onClick={() => toggleSplitMember(member.id)}
-                                    className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs font-medium text-left transition-all cursor-pointer ${isSelected ? 'bg-white border-emerald-500 text-slate-800 shadow-xs ring-1 ring-emerald-500/20' : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'}`}
+                                    className={`flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-xl border text-xs font-medium transition-all gap-2 ${
+                                      isSelected 
+                                        ? 'bg-white border-emerald-500 shadow-xs ring-1 ring-emerald-500/10' 
+                                        : 'bg-slate-50/50 border-slate-200 text-slate-400'
+                                    }`}
                                   >
-                                    {isSelected ? (
-                                      <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" />
-                                    ) : (
-                                      <Square className="w-4 h-4 text-slate-300 shrink-0" />
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleSplitMember(member.id)}
+                                      className="flex items-center gap-2.5 flex-grow text-left cursor-pointer"
+                                    >
+                                      {isSelected ? (
+                                        <CheckSquare className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+                                      ) : (
+                                        <Square className="w-4.5 h-4.5 text-slate-300 shrink-0" />
+                                      )}
+                                      <span className={`font-bold text-sm ${isSelected ? 'text-slate-800' : 'text-slate-400 line-through decoration-slate-300'}`}>
+                                        {member.name}
+                                      </span>
+                                    </button>
+
+                                    {isSelected && (
+                                      <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200 self-end sm:self-auto shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => setExpenseSplitWeights(prev => ({ ...prev, [member.id]: 1.0 }))}
+                                          className={`px-3 py-1 rounded-md text-[10px] font-bold uppercase transition-all cursor-pointer ${
+                                            currentWeight === 1.0 
+                                              ? 'bg-white text-emerald-700 shadow-xs' 
+                                              : 'text-slate-500 hover:text-slate-700'
+                                          }`}
+                                        >
+                                          1 Suất (Cả ngày)
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setExpenseSplitWeights(prev => ({ ...prev, [member.id]: 0.5 }))}
+                                          className={`px-3 py-1 rounded-md text-[10px] font-bold uppercase transition-all cursor-pointer ${
+                                            currentWeight === 0.5 
+                                              ? 'bg-white text-amber-600 shadow-xs' 
+                                              : 'text-slate-500 hover:text-slate-700'
+                                          }`}
+                                        >
+                                          0.5 Suất (1 Buổi)
+                                        </button>
+                                      </div>
                                     )}
-                                    <span className="truncate">{member.name}</span>
-                                  </button>
+                                  </div>
                                 );
                               })}
                             </div>
@@ -1612,7 +1669,15 @@ export default function App() {
                                         <div className="text-[11px] text-slate-400 leading-relaxed">
                                           <span className="font-semibold text-slate-500">Thành viên chia:</span>{" "}
                                           {e.splitWithIds
-                                            .map(id => members.find(m => m.id === id)?.name)
+                                            .map(id => {
+                                              const mName = members.find(m => m.id === id)?.name;
+                                              if (!mName) return null;
+                                              const weight = e.splitWeights?.[id];
+                                              if (weight !== undefined && weight !== 1.0) {
+                                                return `${mName} (50% Suất)`;
+                                              }
+                                              return mName;
+                                            })
                                             .filter(Boolean)
                                             .join(', ') || 'Chưa xác định'}
                                         </div>
@@ -1624,9 +1689,30 @@ export default function App() {
                                         <div className="font-bold font-mono text-slate-900 text-sm">
                                           {formatVND(e.amount)}
                                         </div>
-                                        <span className="text-[10px] text-slate-400">
-                                          ({formatVND(Math.round(e.amount / e.splitWithIds.length))}/người)
-                                        </span>
+                                        {(() => {
+                                          const weights = e.splitWeights || {};
+                                          let totalWeight = 0;
+                                          e.splitWithIds.forEach(id => {
+                                            totalWeight += weights[id] !== undefined ? weights[id] : 1.0;
+                                          });
+                                          const hasCustomWeights = e.splitWithIds.some(id => weights[id] !== undefined && weights[id] !== 1.0);
+                                          
+                                          if (hasCustomWeights && totalWeight > 0) {
+                                            const baseShare = e.amount / totalWeight;
+                                            return (
+                                              <div className="text-[10px] text-emerald-600 font-semibold mt-0.5 space-y-0.5 leading-tight">
+                                                <div>Suất cả ngày: {formatVND(Math.round(baseShare))}</div>
+                                                <div>Suất 1 buổi: {formatVND(Math.round(baseShare * 0.5))}</div>
+                                              </div>
+                                            );
+                                          } else {
+                                            return (
+                                              <span className="text-[10px] text-slate-400">
+                                                ({formatVND(Math.round(e.amount / (e.splitWithIds.length || 1)))}/người)
+                                              </span>
+                                            );
+                                          }
+                                        })()}
                                       </div>
 
                                       <div className="shrink-0">

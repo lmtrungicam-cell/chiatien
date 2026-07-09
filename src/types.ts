@@ -21,6 +21,7 @@ export interface Expense {
   paidByName: string; // Cache name
   date: string; // YYYY-MM-DD
   splitWithIds: string[]; // List of member IDs to split with
+  splitWeights?: Record<string, number>; // Custom split weights for members, e.g. { memberId: 0.5, memberId2: 1.0 }
   createdAt: string;
   isSettled?: boolean; // Flag if expense was settled
   settledAt?: string; // Date-time of settlement

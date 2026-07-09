@@ -19,15 +19,25 @@ export function calculateBalances(members: Member[], expenses: Expense[]): Membe
       payerStats.totalPaid += expense.amount;
     }
 
-    // 2. Distribute the expense cost equally among selected members
+    // 2. Distribute the expense cost based on weights if defined, else equally
     if (expense.splitWithIds && expense.splitWithIds.length > 0) {
-      const splitCost = expense.amount / expense.splitWithIds.length;
+      const weights = expense.splitWeights || {};
+      let totalWeight = 0;
       expense.splitWithIds.forEach(id => {
-        const participantStats = balanceMap.get(id);
-        if (participantStats) {
-          participantStats.fairShare += splitCost;
-        }
+        const w = weights[id] !== undefined ? weights[id] : 1.0;
+        totalWeight += w;
       });
+
+      if (totalWeight > 0) {
+        expense.splitWithIds.forEach(id => {
+          const w = weights[id] !== undefined ? weights[id] : 1.0;
+          const splitCost = (expense.amount * w) / totalWeight;
+          const participantStats = balanceMap.get(id);
+          if (participantStats) {
+            participantStats.fairShare += splitCost;
+          }
+        });
+      }
     }
   });
 
