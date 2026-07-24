@@ -4,20 +4,27 @@ import { Member, Expense, MemberBalance, TransferSuggestion } from './types';
  * Calculates how much each member spent, their fair share, and net balance.
  */
 export function calculateBalances(members: Member[], expenses: Expense[]): MemberBalance[] {
-  // Initialize balances for all members
-  const balanceMap = new Map<string, { totalPaid: number; fairShare: number }>();
+  // Map memberId -> stats
+  const balanceMap = new Map<string, { totalPaid: number; fairShare: number; name: string; isArchived?: boolean }>();
   
   members.forEach(member => {
-    balanceMap.set(member.id, { totalPaid: 0, fairShare: 0 });
+    balanceMap.set(member.id, {
+      totalPaid: 0,
+      fairShare: 0,
+      name: member.name,
+      isArchived: member.isArchived
+    });
   });
 
   // Calculate based on expenses
   expenses.forEach(expense => {
     // 1. Add out-of-pocket payment to the payer
-    const payerStats = balanceMap.get(expense.paidById);
-    if (payerStats) {
-      payerStats.totalPaid += expense.amount;
+    let payerStats = balanceMap.get(expense.paidById);
+    if (!payerStats) {
+      payerStats = { totalPaid: 0, fairShare: 0, name: expense.paidByName || 'Thành viên cũ', isArchived: true };
+      balanceMap.set(expense.paidById, payerStats);
     }
+    payerStats.totalPaid += expense.amount;
 
     // 2. Distribute the expense cost based on weights if defined, else equally
     if (expense.splitWithIds && expense.splitWithIds.length > 0) {
@@ -32,26 +39,35 @@ export function calculateBalances(members: Member[], expenses: Expense[]): Membe
         expense.splitWithIds.forEach(id => {
           const w = weights[id] !== undefined ? weights[id] : 1.0;
           const splitCost = (expense.amount * w) / totalWeight;
-          const participantStats = balanceMap.get(id);
-          if (participantStats) {
-            participantStats.fairShare += splitCost;
+          let participantStats = balanceMap.get(id);
+          if (!participantStats) {
+            const foundMem = members.find(m => m.id === id);
+            participantStats = { totalPaid: 0, fairShare: 0, name: foundMem?.name || 'Thành viên cũ', isArchived: true };
+            balanceMap.set(id, participantStats);
           }
+          participantStats.fairShare += splitCost;
         });
       }
     }
   });
 
   // Build the list of member balances
-  return members.map(member => {
-    const stats = balanceMap.get(member.id) || { totalPaid: 0, fairShare: 0 };
-    return {
-      memberId: member.id,
-      memberName: member.name,
-      totalPaid: stats.totalPaid,
-      fairShare: stats.fairShare,
-      netBalance: stats.totalPaid - stats.fairShare
-    };
+  const result: MemberBalance[] = [];
+  balanceMap.forEach((stats, memberId) => {
+    const netBalance = stats.totalPaid - stats.fairShare;
+    // Show active members, OR archived members if they still have non-zero balance
+    if (!stats.isArchived || Math.abs(netBalance) > 0.01) {
+      result.push({
+        memberId: memberId,
+        memberName: stats.name + (stats.isArchived ? ' (Đã rời phòng)' : ''),
+        totalPaid: stats.totalPaid,
+        fairShare: stats.fairShare,
+        netBalance: netBalance
+      });
+    }
   });
+
+  return result;
 }
 
 /**

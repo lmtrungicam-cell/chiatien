@@ -37,7 +37,11 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
-  Edit2
+  Edit2,
+  Pencil,
+  X,
+  UserX,
+  RotateCcw
 } from 'lucide-react';
 import { db } from './firebase';
 import { Group, Member, Expense, MemberBalance, TransferSuggestion } from './types';
@@ -97,6 +101,16 @@ export default function App() {
   const [showLeaveConfirmation, setShowLeaveConfirmation] = useState(false);
   const [submittingMember, setSubmittingMember] = useState(false);
   const [submittingExpense, setSubmittingExpense] = useState(false);
+
+  // Editing Expense States
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [editDesc, setEditDesc] = useState('');
+  const [editAmount, setEditAmount] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editPayerId, setEditPayerId] = useState('');
+  const [editSplitWith, setEditSplitWith] = useState<string[]>([]);
+  const [editSplitWeights, setEditSplitWeights] = useState<Record<string, number>>({});
+  const [submittingEdit, setSubmittingEdit] = useState(false);
 
   // Group Name Editing States
   const [isEditingGroupName, setIsEditingGroupName] = useState(false);
@@ -192,21 +206,25 @@ export default function App() {
     };
   }, [groupId]);
 
-  // Set default payer when members list loads or updates
+  // Derived active vs archived members
+  const activeMembers = members.filter(m => !m.isArchived);
+  const archivedMembers = members.filter(m => m.isArchived);
+
+  // Set default payer when active members list loads or updates
   useEffect(() => {
-    if (members.length > 0 && !expensePayerId) {
-      setExpensePayerId(members[0].id);
+    if (activeMembers.length > 0 && !expensePayerId) {
+      setExpensePayerId(activeMembers[0].id);
     }
-    // Default split with everyone
-    if (members.length > 0 && expenseSplitWith.length === 0) {
-      setExpenseSplitWith(members.map(m => m.id));
+    // Default split with active members
+    if (activeMembers.length > 0 && expenseSplitWith.length === 0) {
+      setExpenseSplitWith(activeMembers.map(m => m.id));
       const initialWeights: Record<string, number> = {};
-      members.forEach(m => {
+      activeMembers.forEach(m => {
         initialWeights[m.id] = 1.0;
       });
       setExpenseSplitWeights(initialWeights);
     }
-  }, [members, expensePayerId, expenseSplitWith]);
+  }, [activeMembers, expensePayerId, expenseSplitWith]);
 
   // Filter active and settled expenses
   const activeExpenses = expenses.filter(e => !e.isSettled);
@@ -216,7 +234,7 @@ export default function App() {
   const balances = calculateBalances(members, activeExpenses);
   const transfers = calculateTransfers(balances);
   const totalRoomExpense = activeExpenses.reduce((sum, e) => sum + e.amount, 0);
-  const averageExpense = members.length > 0 ? Math.round(totalRoomExpense / members.length) : 0;
+  const averageExpense = activeMembers.length > 0 ? Math.round(totalRoomExpense / activeMembers.length) : 0;
 
   // Actions: Create a New Group
   const handleCreateGroup = async (e: React.FormEvent) => {
@@ -461,24 +479,36 @@ export default function App() {
     }
   };
 
-  // Actions: Delete Member
+  // Actions: Archive/Remove Member (Soft delete so history is preserved)
   const handleDeleteMember = async (memberId: string) => {
     setMemberError(null);
-    // Safety check: Has this member paid for any expenses?
-    const hasPaid = expenses.some(e => e.paidById === memberId);
-    if (hasPaid) {
-      setMemberError("Không thể xóa thành viên này vì họ đang là người trả tiền cho một số khoản chi. Vui lòng xóa các khoản chi của họ trước.");
-      return;
-    }
-
     try {
-      await deleteDoc(doc(db, 'members', memberId));
-      // Remove from split selection lists
+      await updateDoc(doc(db, 'members', memberId), {
+        isArchived: true
+      });
+      // Remove from active split selection lists
       setExpenseSplitWith(prev => prev.filter(id => id !== memberId));
+      if (expensePayerId === memberId) {
+        const remaining = activeMembers.filter(m => m.id !== memberId);
+        setExpensePayerId(remaining.length > 0 ? remaining[0].id : '');
+      }
       setDeleteMemberConfirmation(null);
     } catch (err) {
-      console.error("Error deleting member:", err);
-      setMemberError("Lỗi khi xóa thành viên. Vui lòng thử lại.");
+      console.error("Error archiving member:", err);
+      setMemberError("Lỗi khi chuyển trạng thái thành viên. Vui lòng thử lại.");
+    }
+  };
+
+  // Actions: Restore Member
+  const handleRestoreMember = async (memberId: string) => {
+    setMemberError(null);
+    try {
+      await updateDoc(doc(db, 'members', memberId), {
+        isArchived: false
+      });
+    } catch (err) {
+      console.error("Error restoring member:", err);
+      setMemberError("Lỗi khi khôi phục thành viên. Vui lòng thử lại.");
     }
   };
 
@@ -539,6 +569,98 @@ export default function App() {
       alert("Có lỗi xảy ra khi ghi nhận khoản chi.");
     } finally {
       setSubmittingExpense(false);
+    }
+  };
+
+  // Actions: Start Editing Expense
+  const handleStartEditExpense = (expense: Expense) => {
+    setEditingExpense(expense);
+    setEditDesc(expense.description);
+    setEditAmount(expense.amount.toLocaleString('vi-VN'));
+    setEditDate(expense.date);
+    setEditPayerId(expense.paidById);
+    setEditSplitWith(expense.splitWithIds || []);
+    setEditSplitWeights(expense.splitWeights || {});
+  };
+
+  // Actions: Toggle Split Member in Edit Form
+  const toggleEditSplitMember = (memberId: string) => {
+    if (editSplitWith.includes(memberId)) {
+      setEditSplitWith(prev => prev.filter(id => id !== memberId));
+    } else {
+      setEditSplitWith(prev => [...prev, memberId]);
+      setEditSplitWeights(prev => ({
+        ...prev,
+        [memberId]: 1.0
+      }));
+    }
+  };
+
+  // Actions: Toggle All Split Members in Edit Form
+  const toggleEditAllSplitMembers = () => {
+    if (editSplitWith.length === activeMembers.length) {
+      setEditSplitWith([]);
+    } else {
+      setEditSplitWith(activeMembers.map(m => m.id));
+      const defaultWeights: Record<string, number> = {};
+      activeMembers.forEach(m => {
+        defaultWeights[m.id] = 1.0;
+      });
+      setEditSplitWeights(defaultWeights);
+    }
+  };
+
+  // Actions: Save Expense Edits
+  const handleSaveEditExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingExpense) return;
+
+    if (!editDesc.trim()) {
+      alert("Vui lòng nhập tên khoản chi.");
+      return;
+    }
+
+    const cleanAmount = parseFloat(editAmount.replace(/[^0-9]/g, ''));
+    if (isNaN(cleanAmount) || cleanAmount <= 0) {
+      alert("Vui lòng nhập số tiền hợp lệ lớn hơn 0.");
+      return;
+    }
+
+    if (!editPayerId) {
+      alert("Vui lòng chọn người đã trả khoản tiền này.");
+      return;
+    }
+
+    if (editSplitWith.length === 0) {
+      alert("Vui lòng chọn ít nhất 1 người để chia tiền.");
+      return;
+    }
+
+    setSubmittingEdit(true);
+    try {
+      const payerObj = members.find(m => m.id === editPayerId);
+      const payerName = payerObj ? payerObj.name : "Thành viên";
+
+      const updatedData: Partial<Expense> = {
+        description: editDesc.trim(),
+        amount: cleanAmount,
+        paidById: editPayerId,
+        paidByName: payerName,
+        date: editDate,
+        splitWithIds: [...editSplitWith],
+        splitWeights: editSplitWith.reduce((acc, id) => {
+          acc[id] = editSplitWeights[id] !== undefined ? editSplitWeights[id] : 1.0;
+          return acc;
+        }, {} as Record<string, number>),
+      };
+
+      await updateDoc(doc(db, 'expenses', editingExpense.id), updatedData);
+      setEditingExpense(null);
+    } catch (err) {
+      console.error("Error updating expense:", err);
+      alert("Có lỗi xảy ra khi cập nhật khoản chi.");
+    } finally {
+      setSubmittingEdit(false);
     }
   };
 
@@ -643,12 +765,12 @@ export default function App() {
 
   // Toggle select/deselect all members for splitting
   const toggleSelectAllSplits = () => {
-    if (expenseSplitWith.length === members.length) {
+    if (expenseSplitWith.length === activeMembers.length) {
       setExpenseSplitWith([]);
     } else {
-      setExpenseSplitWith(members.map(m => m.id));
+      setExpenseSplitWith(activeMembers.map(m => m.id));
       const defaultWeights: Record<string, number> = {};
-      members.forEach(m => {
+      activeMembers.forEach(m => {
         defaultWeights[m.id] = 1.0;
       });
       setExpenseSplitWeights(defaultWeights);
@@ -664,6 +786,209 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans" id="app_root">
+      {/* Edit Expense Modal */}
+      <AnimatePresence>
+        {editingExpense && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs overflow-y-auto">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white rounded-2xl p-5 sm:p-6 max-w-lg w-full shadow-xl border border-slate-100 my-8 space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
+                    <Pencil className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-slate-900 text-base">Chỉnh sửa khoản chi</h3>
+                    <p className="text-slate-400 text-xs">Cập nhật lại thông tin khoản chi nếu bị nhập sai</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setEditingExpense(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-all cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveEditExpense} className="space-y-4 text-xs">
+                {/* Tên khoản chi & Số tiền */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 uppercase text-[10px] tracking-wider mb-1">
+                      Tên khoản chi
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editDesc}
+                      onChange={(e) => setEditDesc(e.target.value)}
+                      placeholder="VD: Mua rau củ, Thịt lợn..."
+                      className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-slate-800 transition-all font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 uppercase text-[10px] tracking-wider mb-1">
+                      Số tiền (VNĐ)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={editAmount}
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/[^0-9]/g, '');
+                        setEditAmount(val ? parseInt(val, 10).toLocaleString('vi-VN') : '');
+                      }}
+                      placeholder="VD: 150.000"
+                      className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-slate-800 transition-all font-bold font-mono"
+                    />
+                    {getVNDSpelledHint(editAmount) && (
+                      <p className="text-[10px] text-emerald-600 mt-1 font-medium italic">
+                        = {getVNDSpelledHint(editAmount)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Ngày chi & Người trả tiền */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 uppercase text-[10px] tracking-wider mb-1">
+                      Ngày chi tiêu
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={editDate}
+                      onChange={(e) => setEditDate(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-slate-800 transition-all font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 uppercase text-[10px] tracking-wider mb-1">
+                      Người trả tiền
+                    </label>
+                    <select
+                      value={editPayerId}
+                      onChange={(e) => setEditPayerId(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-slate-800 transition-all font-medium"
+                    >
+                      {members.map(m => (
+                        <option key={m.id} value={m.id}>{m.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Chia tiền & Tỷ lệ suất ăn */}
+                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/60 space-y-3">
+                  <div className="flex justify-between items-center">
+                    <label className="block font-bold text-slate-700 uppercase text-[10px] tracking-wider">
+                      Chia tiền cho ai ({editSplitWith.length} người)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={toggleEditAllSplitMembers}
+                      className="text-emerald-600 hover:text-emerald-700 font-bold text-[10px] cursor-pointer"
+                    >
+                      {editSplitWith.length === members.length ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                    {members.map(member => {
+                      const isSelected = editSplitWith.includes(member.id);
+                      const currentWeight = editSplitWeights[member.id] !== undefined ? editSplitWeights[member.id] : 1.0;
+                      return (
+                        <div
+                          key={member.id}
+                          className={`flex flex-col sm:flex-row sm:items-center justify-between p-2.5 rounded-xl border text-xs font-medium transition-all gap-2 ${
+                            isSelected 
+                              ? 'bg-white border-emerald-500 shadow-xs ring-1 ring-emerald-500/10' 
+                              : 'bg-slate-50 border-slate-200 text-slate-400'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => toggleEditSplitMember(member.id)}
+                            className="flex items-center gap-2 flex-grow text-left cursor-pointer"
+                          >
+                            {isSelected ? (
+                              <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                            ) : (
+                              <Square className="w-4 h-4 text-slate-300 shrink-0" />
+                            )}
+                            <span className={`font-bold ${isSelected ? 'text-slate-800' : 'text-slate-400 line-through decoration-slate-300'}`}>
+                              {member.name}
+                            </span>
+                          </button>
+
+                          {isSelected && (
+                            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200 self-end sm:self-auto shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setEditSplitWeights(prev => ({ ...prev, [member.id]: 1.0 }))}
+                                className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase transition-all cursor-pointer ${
+                                  currentWeight === 1.0 
+                                    ? 'bg-white text-emerald-700 shadow-xs' 
+                                    : 'text-slate-500 hover:text-slate-700'
+                                }`}
+                              >
+                                1 Suất (Cả ngày)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditSplitWeights(prev => ({ ...prev, [member.id]: 0.5 }))}
+                                className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase transition-all cursor-pointer ${
+                                  currentWeight === 0.5 
+                                    ? 'bg-white text-amber-600 shadow-xs' 
+                                    : 'text-slate-500 hover:text-slate-700'
+                                }`}
+                              >
+                                0.5 Suất (1 Buổi)
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setEditingExpense(null)}
+                    className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl font-bold transition-all cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingEdit}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-300 text-white font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shadow-sm shadow-emerald-100"
+                  >
+                    {submittingEdit ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Đang lưu...</span>
+                      </>
+                    ) : (
+                      <span>Lưu thay đổi</span>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Leave Group Confirmation Modal */}
       <AnimatePresence>
         {showLeaveConfirmation && (
@@ -1122,7 +1447,7 @@ export default function App() {
 
                   <div className="pt-3.5 border-t border-slate-800 flex items-center justify-between text-xs">
                     <span className="text-slate-400">Tổng số thành viên:</span>
-                    <span className="font-bold bg-slate-800 text-slate-200 px-2.5 py-1 rounded-full">{members.length} người</span>
+                    <span className="font-bold bg-slate-800 text-slate-200 px-2.5 py-1 rounded-full">{activeMembers.length} người</span>
                   </div>
                 </div>
 
@@ -1158,7 +1483,7 @@ export default function App() {
                     id="tab_members"
                   >
                     <Users className="w-4 h-4" />
-                    <span>Thành Viên ({members.length})</span>
+                    <span>Thành Viên ({activeMembers.length})</span>
                   </button>
                 </div>
 
@@ -1432,7 +1757,7 @@ export default function App() {
                                 className="w-full bg-slate-50 border border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-slate-800 transition-all font-medium"
                                 required
                               >
-                                {members.map(member => (
+                                {activeMembers.map(member => (
                                   <option key={member.id} value={member.id}>
                                     {member.name}
                                   </option>
@@ -1452,7 +1777,7 @@ export default function App() {
                                 onClick={toggleSelectAllSplits}
                                 className="text-xs text-emerald-600 hover:text-emerald-700 font-semibold flex items-center gap-1 cursor-pointer"
                               >
-                                {expenseSplitWith.length === members.length ? "Bỏ chọn tất cả" : "Chọn tất cả"}
+                                {expenseSplitWith.length === activeMembers.length ? "Bỏ chọn tất cả" : "Chọn tất cả"}
                               </button>
                             </div>
 
@@ -1461,7 +1786,7 @@ export default function App() {
                             </p>
 
                             <div className="space-y-2 pt-1.5">
-                              {members.map(member => {
+                              {activeMembers.map(member => {
                                 const isSelected = expenseSplitWith.includes(member.id);
                                 const currentWeight = expenseSplitWeights[member.id] !== undefined ? expenseSplitWeights[member.id] : 1.0;
                                 return (
@@ -1715,7 +2040,7 @@ export default function App() {
                                         })()}
                                       </div>
 
-                                      <div className="shrink-0">
+                                      <div className="shrink-0 flex items-center gap-1">
                                         {isConfirmingDelete ? (
                                           <div className="flex items-center gap-1">
                                             <button
@@ -1732,13 +2057,22 @@ export default function App() {
                                             </button>
                                           </div>
                                         ) : (
-                                          <button
-                                            onClick={() => setDeleteConfirmation(e.id)}
-                                            className="p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
-                                            title="Xóa khoản chi này"
-                                          >
-                                            <Trash2 className="w-4 h-4" />
-                                          </button>
+                                          <>
+                                            <button
+                                              onClick={() => handleStartEditExpense(e)}
+                                              className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all cursor-pointer"
+                                              title="Chỉnh sửa khoản chi này"
+                                            >
+                                              <Pencil className="w-4 h-4" />
+                                            </button>
+                                            <button
+                                              onClick={() => setDeleteConfirmation(e.id)}
+                                              className="p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
+                                              title="Xóa khoản chi này"
+                                            >
+                                              <Trash2 className="w-4 h-4" />
+                                            </button>
+                                          </>
                                         )}
                                       </div>
                                     </div>
@@ -1808,16 +2142,16 @@ export default function App() {
                       )}
 
                       {/* Members List */}
-                      <div className="space-y-2">
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">Danh sách thành viên trọ hiện tại ({members.length})</h4>
+                      <div className="space-y-3">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">Danh sách thành viên trọ hiện tại ({activeMembers.length})</h4>
                         
-                        {members.length === 0 ? (
-                          <div className="text-center py-8 text-slate-400 text-xs">
-                            Không có thành viên nào trong phòng. Vui lòng thêm thành viên để tiếp tục.
+                        {activeMembers.length === 0 ? (
+                          <div className="text-center py-8 text-slate-400 text-xs bg-slate-50 rounded-xl border border-slate-100">
+                            Không có thành viên đang hoạt động nào trong phòng. Vui lòng thêm thành viên để tiếp tục.
                           </div>
                         ) : (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            {members.map(member => (
+                            {activeMembers.map(member => (
                               <div 
                                 key={member.id} 
                                 className="bg-slate-50 border border-slate-100 rounded-xl p-3.5 flex items-center justify-between"
@@ -1828,7 +2162,7 @@ export default function App() {
                                   </div>
                                   <div>
                                     <h4 className="font-bold text-slate-800 text-sm">{member.name}</h4>
-                                    <p className="text-[10px] text-slate-400">Phòng trọ ID: {member.id}</p>
+                                    <p className="text-[10px] text-slate-400">ID: {member.id}</p>
                                   </div>
                                 </div>
 
@@ -1838,8 +2172,9 @@ export default function App() {
                                       type="button"
                                       onClick={() => handleDeleteMember(member.id)}
                                       className="bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold px-2.5 py-1.5 rounded-lg transition-all cursor-pointer"
+                                      title="Xóa/Rời phòng nhưng giữ lại lịch sử đóng tiền trước đó"
                                     >
-                                      Xác nhận xóa
+                                      Xác nhận rời
                                     </button>
                                     <button
                                       type="button"
@@ -1857,13 +2192,59 @@ export default function App() {
                                       setDeleteMemberConfirmation(member.id);
                                     }}
                                     className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all cursor-pointer shrink-0"
-                                    title="Xóa khỏi phòng"
+                                    title="Xóa/Chuyển trạng thái rời phòng (vẫn lưu lịch sử cũ)"
                                   >
-                                    <Trash2 className="w-4 h-4" />
+                                    <UserX className="w-4 h-4" />
                                   </button>
                                 )}
                               </div>
                             ))}
+                          </div>
+                        )}
+
+                        {/* Archived / Left Members List Section */}
+                        {archivedMembers.length > 0 && (
+                          <div className="space-y-2 pt-5 border-t border-slate-100 mt-6">
+                            <div className="flex items-center justify-between">
+                              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                                Thành viên đã rời phòng ({archivedMembers.length})
+                              </h4>
+                              <span className="text-[10px] text-emerald-600 font-medium">Lịch sử chi tiêu cũ vẫn được giữ nguyên</span>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              {archivedMembers.map(member => (
+                                <div 
+                                  key={member.id} 
+                                  className="bg-slate-50/70 border border-slate-200/60 rounded-xl p-3 flex items-center justify-between opacity-80 hover:opacity-100 transition-all"
+                                >
+                                  <div className="flex items-center gap-3">
+                                    <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center text-xs font-bold">
+                                      {member.name.substring(0, 1).toUpperCase()}
+                                    </div>
+                                    <div>
+                                      <div className="flex items-center gap-1.5">
+                                        <h4 className="font-bold text-slate-700 text-sm">{member.name}</h4>
+                                        <span className="text-[9px] bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded font-medium">
+                                          Đã rời phòng
+                                        </span>
+                                      </div>
+                                      <p className="text-[10px] text-slate-400">Lịch sử đóng tiền được lưu giữ</p>
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRestoreMember(member.id)}
+                                    className="flex items-center gap-1 text-[11px] font-bold text-emerald-600 hover:bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200/60 transition-all cursor-pointer shrink-0"
+                                    title="Khôi phục lại thành viên này vào nhóm phòng"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                    <span>Khôi phục</span>
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </div>

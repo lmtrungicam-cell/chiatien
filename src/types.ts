@@ -10,6 +10,7 @@ export interface Member {
   groupId: string;
   name: string;
   createdAt: string;
+  isArchived?: boolean; // True if member left the room / was archived
 }
 
 export interface Expense {
