@@ -41,7 +41,8 @@ import {
   Pencil,
   X,
   UserX,
-  RotateCcw
+  RotateCcw,
+  Filter
 } from 'lucide-react';
 import { db } from './firebase';
 import { Group, Member, Expense, MemberBalance, TransferSuggestion } from './types';
@@ -91,6 +92,7 @@ export default function App() {
   // Filter inside history
   const [historySearch, setHistorySearch] = useState('');
   const [historyPayerFilter, setHistoryPayerFilter] = useState('all');
+  const [historySplitFilter, setHistorySplitFilter] = useState('all');
   const [historyStatusFilter, setHistoryStatusFilter] = useState<'all' | 'active' | 'settled'>('all');
 
   // Utility feedback
@@ -1892,197 +1894,275 @@ export default function App() {
                             Nhập khoản chi đầu tiên ngay
                           </button>
                         </div>
-                      ) : (
-                        <div className="space-y-4">
+                      ) : (() => {
+                        const filteredExpenses = expenses.filter(e => {
+                          const matchSearch = e.description.toLowerCase().includes(historySearch.toLowerCase());
+                          const matchPayer = historyPayerFilter === 'all' || e.paidById === historyPayerFilter;
+                          const matchSplit = historySplitFilter === 'all' || (e.splitWithIds && e.splitWithIds.includes(historySplitFilter));
                           
-                          {/* Filter Panel */}
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/60">
-                            <div>
-                              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Tìm kiếm nội dung</label>
-                              <input
-                                type="text"
-                                placeholder="Tìm kiếm khoản chi..."
-                                value={historySearch}
-                                onChange={(e) => setHistorySearch(e.target.value)}
-                                className="w-full bg-white border border-slate-200 focus:border-emerald-500 rounded-lg px-3 py-1.5 text-xs text-slate-800 transition-all"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Lọc theo người trả</label>
-                              <select
-                                value={historyPayerFilter}
-                                onChange={(e) => setHistoryPayerFilter(e.target.value)}
-                                className="w-full bg-white border border-slate-200 focus:border-emerald-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 transition-all font-medium"
-                              >
-                                <option value="all">Tất cả mọi người</option>
-                                {members.map(m => (
-                                  <option key={m.id} value={m.id}>{m.name}</option>
-                                ))}
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Trạng thái tất toán</label>
-                              <select
-                                value={historyStatusFilter}
-                                onChange={(e) => setHistoryStatusFilter(e.target.value as any)}
-                                className="w-full bg-white border border-slate-200 focus:border-emerald-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 transition-all font-medium"
-                              >
-                                <option value="all">Tất cả chi tiêu</option>
-                                <option value="active">Chưa tất toán (Hiện tại)</option>
-                                <option value="settled">Đã tất toán (Lịch sử)</option>
-                              </select>
-                            </div>
-                          </div>
+                          const isSettleFlag = !!e.isSettled;
+                          const matchStatus = historyStatusFilter === 'all' 
+                            ? true 
+                            : historyStatusFilter === 'settled' 
+                              ? isSettleFlag 
+                              : !isSettleFlag;
+                              
+                          return matchSearch && matchPayer && matchSplit && matchStatus;
+                        });
 
-                          {/* History List */}
-                          <div className="space-y-2.5">
-                            {expenses
-                              .filter(e => {
-                                const matchSearch = e.description.toLowerCase().includes(historySearch.toLowerCase());
-                                const matchPayer = historyPayerFilter === 'all' || e.paidById === historyPayerFilter;
-                                
-                                const isSettleFlag = !!e.isSettled;
-                                const matchStatus = historyStatusFilter === 'all' 
-                                  ? true 
-                                  : historyStatusFilter === 'settled' 
-                                    ? isSettleFlag 
-                                    : !isSettleFlag;
-                                    
-                                return matchSearch && matchPayer && matchStatus;
-                              })
-                              .map(e => {
-                                const isConfirmingDelete = deleteConfirmation === e.id;
-                                return (
-                                  <div 
-                                    key={e.id} 
-                                    className={`p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs transition-all ${
-                                      e.isSettled 
-                                        ? 'bg-slate-50/70 border border-slate-200/50 opacity-80' 
-                                        : 'bg-white border border-slate-100 hover:border-slate-200'
-                                    }`}
+                        const isFilterActive = Boolean(
+                          historySearch.trim() ||
+                          historyPayerFilter !== 'all' ||
+                          historySplitFilter !== 'all' ||
+                          historyStatusFilter !== 'all'
+                        );
+
+                        const handleResetFilters = () => {
+                          setHistorySearch('');
+                          setHistoryPayerFilter('all');
+                          setHistorySplitFilter('all');
+                          setHistoryStatusFilter('all');
+                        };
+
+                        return (
+                          <div className="space-y-4">
+                            
+                            {/* Filter Panel */}
+                            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/60 space-y-3">
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                                  <Filter className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>Bộ lọc tìm kiếm</span>
+                                </span>
+                                {isFilterActive && (
+                                  <button
+                                    type="button"
+                                    onClick={handleResetFilters}
+                                    className="text-xs text-emerald-600 hover:text-emerald-700 font-semibold flex items-center gap-1 hover:underline cursor-pointer"
                                   >
-                                    <div className="space-y-1 flex-grow">
-                                      <div className="flex items-center gap-2 flex-wrap">
-                                        <h4 className="font-bold text-slate-800 text-sm leading-snug">{e.description}</h4>
-                                        <span className="text-[10px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded font-medium font-mono shrink-0">
-                                          {e.date}
-                                        </span>
-                                        {e.isSettled ? (
-                                          <span className="text-[9px] bg-slate-200 text-slate-600 border border-slate-300 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shrink-0">
-                                            Đã tất toán
-                                          </span>
-                                        ) : (
-                                          <span className="text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-100 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shrink-0">
-                                            Chưa tất toán
-                                          </span>
-                                        )}
-                                      </div>
-                                      
-                                      <div className="flex flex-col gap-1.5">
-                                        <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
-                                          <span className="font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                                            {e.paidByName} trả
-                                          </span>
-                                          <span>•</span>
-                                          <span className="text-[11px]">
-                                            Chia cho: <strong className="text-slate-600">{e.splitWithIds.length} người</strong> ({
-                                              e.splitWithIds.length === members.length ? "cả phòng" : "một số người"
-                                            })
-                                          </span>
-                                        </div>
-                                        {/* Chi tiết người được chia */}
-                                        <div className="text-[11px] text-slate-400 leading-relaxed">
-                                          <span className="font-semibold text-slate-500">Thành viên chia:</span>{" "}
-                                          {e.splitWithIds
-                                            .map(id => {
-                                              const mName = members.find(m => m.id === id)?.name;
-                                              if (!mName) return null;
-                                              const weight = e.splitWeights?.[id];
-                                              if (weight !== undefined && weight !== 1.0) {
-                                                return `${mName} (50% Suất)`;
-                                              }
-                                              return mName;
-                                            })
-                                            .filter(Boolean)
-                                            .join(', ') || 'Chưa xác định'}
-                                        </div>
-                                      </div>
-                                    </div>
+                                    <X className="w-3 h-3" />
+                                    <span>Xóa bộ lọc</span>
+                                  </button>
+                                )}
+                              </div>
 
-                                    <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-2.5 sm:pt-0">
-                                      <div className="text-right">
-                                        <div className="font-bold font-mono text-slate-900 text-sm">
-                                          {formatVND(e.amount)}
-                                        </div>
-                                        {(() => {
-                                          const weights = e.splitWeights || {};
-                                          let totalWeight = 0;
-                                          e.splitWithIds.forEach(id => {
-                                            totalWeight += weights[id] !== undefined ? weights[id] : 1.0;
-                                          });
-                                          const hasCustomWeights = e.splitWithIds.some(id => weights[id] !== undefined && weights[id] !== 1.0);
-                                          
-                                          if (hasCustomWeights && totalWeight > 0) {
-                                            const baseShare = e.amount / totalWeight;
-                                            return (
-                                              <div className="text-[10px] text-emerald-600 font-semibold mt-0.5 space-y-0.5 leading-tight">
-                                                <div>Suất cả ngày: {formatVND(Math.round(baseShare))}</div>
-                                                <div>Suất 1 buổi: {formatVND(Math.round(baseShare * 0.5))}</div>
-                                              </div>
-                                            );
-                                          } else {
-                                            return (
-                                              <span className="text-[10px] text-slate-400">
-                                                ({formatVND(Math.round(e.amount / (e.splitWithIds.length || 1)))}/người)
-                                              </span>
-                                            );
-                                          }
-                                        })()}
-                                      </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Tìm kiếm nội dung</label>
+                                  <input
+                                    type="text"
+                                    placeholder="Tìm kiếm khoản chi..."
+                                    value={historySearch}
+                                    onChange={(e) => setHistorySearch(e.target.value)}
+                                    className="w-full bg-white border border-slate-200 focus:border-emerald-500 rounded-lg px-3 py-1.5 text-xs text-slate-800 transition-all"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Người trả tiền</label>
+                                  <select
+                                    value={historyPayerFilter}
+                                    onChange={(e) => setHistoryPayerFilter(e.target.value)}
+                                    className="w-full bg-white border border-slate-200 focus:border-emerald-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 transition-all font-medium"
+                                  >
+                                    <option value="all">Tất cả người trả</option>
+                                    {members.map(m => (
+                                      <option key={m.id} value={m.id}>
+                                        {m.name}{m.isArchived ? ' (Đã rời)' : ''}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Thành viên chia tiền</label>
+                                  <select
+                                    value={historySplitFilter}
+                                    onChange={(e) => setHistorySplitFilter(e.target.value)}
+                                    className="w-full bg-white border border-slate-200 focus:border-emerald-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 transition-all font-medium"
+                                  >
+                                    <option value="all">Tất cả người được chia</option>
+                                    {members.map(m => (
+                                      <option key={m.id} value={m.id}>
+                                        {m.name}{m.isArchived ? ' (Đã rời)' : ''}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Trạng thái tất toán</label>
+                                  <select
+                                    value={historyStatusFilter}
+                                    onChange={(e) => setHistoryStatusFilter(e.target.value as any)}
+                                    className="w-full bg-white border border-slate-200 focus:border-emerald-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 transition-all font-medium"
+                                  >
+                                    <option value="all">Tất cả chi tiêu</option>
+                                    <option value="active">Chưa tất toán (Hiện tại)</option>
+                                    <option value="settled">Đã tất toán (Lịch sử)</option>
+                                  </select>
+                                </div>
+                              </div>
 
-                                      <div className="shrink-0 flex items-center gap-1">
-                                        {isConfirmingDelete ? (
-                                          <div className="flex items-center gap-1">
-                                            <button
-                                              onClick={() => handleDeleteExpense(e.id)}
-                                              className="bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer"
-                                            >
-                                              Xác nhận xóa
-                                            </button>
-                                            <button
-                                              onClick={() => setDeleteConfirmation(null)}
-                                              className="bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer"
-                                            >
-                                              Hủy
-                                            </button>
+                              <div className="text-[11px] text-slate-500 flex items-center justify-between pt-1">
+                                <span>
+                                  Hiển thị <strong className="text-slate-800 font-bold">{filteredExpenses.length}</strong> / {expenses.length} khoản chi
+                                </span>
+                                {isFilterActive && (
+                                  <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full">
+                                    Đang lọc kết quả
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* History List */}
+                            {filteredExpenses.length === 0 ? (
+                              <div className="text-center py-10 bg-slate-50 rounded-xl border border-slate-100 text-slate-400 space-y-2">
+                                <Filter className="w-8 h-8 mx-auto text-slate-300" />
+                                <p className="text-xs font-semibold text-slate-600">Không tìm thấy khoản chi nào phù hợp với bộ lọc.</p>
+                                <button 
+                                  type="button"
+                                  onClick={handleResetFilters}
+                                  className="text-xs text-emerald-600 hover:underline font-bold cursor-pointer"
+                                >
+                                  Xóa bộ lọc để xem lại tất cả ({expenses.length} khoản chi)
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="space-y-2.5">
+                                {filteredExpenses.map(e => {
+                                  const isConfirmingDelete = deleteConfirmation === e.id;
+                                  return (
+                                    <div 
+                                      key={e.id} 
+                                      className={`p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs transition-all ${
+                                        e.isSettled 
+                                          ? 'bg-slate-50/70 border border-slate-200/50 opacity-80' 
+                                          : 'bg-white border border-slate-100 hover:border-slate-200'
+                                      }`}
+                                    >
+                                      <div className="space-y-1 flex-grow">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <h4 className="font-bold text-slate-800 text-sm leading-snug">{e.description}</h4>
+                                          <span className="text-[10px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded font-medium font-mono shrink-0">
+                                            {e.date}
+                                          </span>
+                                          {e.isSettled ? (
+                                            <span className="text-[9px] bg-slate-200 text-slate-600 border border-slate-300 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shrink-0">
+                                              Đã tất toán
+                                            </span>
+                                          ) : (
+                                            <span className="text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-100 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider shrink-0">
+                                              Chưa tất toán
+                                            </span>
+                                          )}
+                                        </div>
+                                        
+                                        <div className="flex flex-col gap-1.5">
+                                          <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
+                                            <span className="font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                                              {e.paidByName} trả
+                                            </span>
+                                            <span>•</span>
+                                            <span className="text-[11px]">
+                                              Chia cho: <strong className="text-slate-600">{e.splitWithIds.length} người</strong> ({
+                                                e.splitWithIds.length === members.length ? "cả phòng" : "một số người"
+                                              })
+                                            </span>
                                           </div>
-                                        ) : (
-                                          <>
-                                            <button
-                                              onClick={() => handleStartEditExpense(e)}
-                                              className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all cursor-pointer"
-                                              title="Chỉnh sửa khoản chi này"
-                                            >
-                                              <Pencil className="w-4 h-4" />
-                                            </button>
-                                            <button
-                                              onClick={() => setDeleteConfirmation(e.id)}
-                                              className="p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
-                                              title="Xóa khoản chi này"
-                                            >
-                                              <Trash2 className="w-4 h-4" />
-                                            </button>
-                                          </>
-                                        )}
+                                          {/* Chi tiết người được chia */}
+                                          <div className="text-[11px] text-slate-400 leading-relaxed">
+                                            <span className="font-semibold text-slate-500">Thành viên chia:</span>{" "}
+                                            {e.splitWithIds
+                                              .map(id => {
+                                                const mName = members.find(m => m.id === id)?.name;
+                                                if (!mName) return null;
+                                                const weight = e.splitWeights?.[id];
+                                                if (weight !== undefined && weight !== 1.0) {
+                                                  return `${mName} (50% Suất)`;
+                                                }
+                                                return mName;
+                                              })
+                                              .filter(Boolean)
+                                              .join(', ') || 'Chưa xác định'}
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-2.5 sm:pt-0">
+                                        <div className="text-right">
+                                          <div className="font-bold font-mono text-slate-900 text-sm">
+                                            {formatVND(e.amount)}
+                                          </div>
+                                          {(() => {
+                                            const weights = e.splitWeights || {};
+                                            let totalWeight = 0;
+                                            e.splitWithIds.forEach(id => {
+                                              totalWeight += weights[id] !== undefined ? weights[id] : 1.0;
+                                            });
+                                            const hasCustomWeights = e.splitWithIds.some(id => weights[id] !== undefined && weights[id] !== 1.0);
+                                            
+                                            if (hasCustomWeights && totalWeight > 0) {
+                                              const baseShare = e.amount / totalWeight;
+                                              return (
+                                                <div className="text-[10px] text-emerald-600 font-semibold mt-0.5 space-y-0.5 leading-tight">
+                                                  <div>Suất cả ngày: {formatVND(Math.round(baseShare))}</div>
+                                                  <div>Suất 1 buổi: {formatVND(Math.round(baseShare * 0.5))}</div>
+                                                </div>
+                                              );
+                                            } else {
+                                              return (
+                                                <span className="text-[10px] text-slate-400">
+                                                  ({formatVND(Math.round(e.amount / (e.splitWithIds.length || 1)))}/người)
+                                                </span>
+                                              );
+                                            }
+                                          })()}
+                                        </div>
+
+                                        <div className="shrink-0 flex items-center gap-1">
+                                          {isConfirmingDelete ? (
+                                            <div className="flex items-center gap-1">
+                                              <button
+                                                onClick={() => handleDeleteExpense(e.id)}
+                                                className="bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer"
+                                              >
+                                                Xác nhận xóa
+                                              </button>
+                                              <button
+                                                onClick={() => setDeleteConfirmation(null)}
+                                                className="bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold px-2 py-1 rounded-lg cursor-pointer"
+                                              >
+                                                Hủy
+                                              </button>
+                                            </div>
+                                          ) : (
+                                            <>
+                                              <button
+                                                onClick={() => handleStartEditExpense(e)}
+                                                className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all cursor-pointer"
+                                                title="Chỉnh sửa khoản chi này"
+                                              >
+                                                <Pencil className="w-4 h-4" />
+                                              </button>
+                                              <button
+                                                onClick={() => setDeleteConfirmation(e.id)}
+                                                className="p-1.5 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
+                                                title="Xóa khoản chi này"
+                                              >
+                                                <Trash2 className="w-4 h-4" />
+                                              </button>
+                                            </>
+                                          )}
+                                        </div>
                                       </div>
                                     </div>
-                                  </div>
-                                );
-                              })}
-                          </div>
+                                  );
+                                })}
+                              </div>
+                            )}
 
-                        </div>
-                      )}
+                          </div>
+                        );
+                      })()}
                     </motion.div>
                   )}
 
